@@ -50,9 +50,15 @@ def analyze(urls):
     for kind in selected:
         try:
             scores,ms=predict(urls,kind,norm,seed)
-            rows.extend(dict(URL=u,model=kind,score=float(s),prediction='Nghi lừa đảo' if s>=.5 else 'Nghi hợp lệ',ms_per_url=ms/len(urls)) for u,s in zip(urls,scores))
+            rows.extend(dict(URL=u,model=kind,score=float(s),prediction='Không hợp lệ' if s>=.5 else 'Hợp lệ',ms_per_url=ms/len(urls)) for u,s in zip(urls,scores))
         except Exception as e: st.warning(f'{kind}: không thể suy luận — {e}')
     return pd.DataFrame(rows)
+def display_results(r):
+    table=r.copy()
+    table['score']=(table['score']*100).round(2)
+    table['ms_per_url']=table['ms_per_url'].round(2)
+    return table.rename(columns={'model':'Mô hình','score':'Điểm nghi ngờ lừa đảo (%)','prediction':'Kết quả phân loại','ms_per_url':'Thời gian (ms/URL)'})
+
 with a:
     st.subheader('Phân tích đường dẫn')
     url=st.text_input('URL cần kiểm tra',placeholder='https://example.org/')
@@ -61,8 +67,19 @@ with a:
         else:
             r=analyze([url.strip()])
             if not r.empty:
-                for col,(_,row) in zip(st.columns(len(r)),r.iterrows()): col.metric(row.model,f'{row.score:.2%}',row.prediction,delta_color='off')
-                st.bar_chart(r.set_index('model')['score']); st.dataframe(r,hide_index=True)
+                st.markdown('#### Điểm nghi ngờ lừa đảo (%)')
+                for col,(_,row) in zip(st.columns(len(r)),r.iterrows()):
+                    color = '#4ade80' if row.score < .5 else '#f87171'
+                    symbol = '✓' if row.score < .5 else '✕'
+                    col.markdown(f'<div style="background:#122438;border:1px solid #29465b;padding:16px;border-radius:12px"><div style="color:#a9bfd3">{row.model}</div><div style="font-size:26px;font-weight:700;color:{color}">{row.score:.2%}</div><div style="color:{color};font-weight:600">{symbol} {row.prediction}</div></div>',unsafe_allow_html=True)
+                chart=r.assign(percent=r.score*100)
+                fig=px.bar(chart,x='model',y='percent',color='prediction',text=chart.percent.map(lambda v:f'{v:.2f}%'),color_discrete_map={'Hợp lệ':'#4ade80','Không hợp lệ':'#f87171'},labels={'model':'Mô hình','percent':'Điểm nghi ngờ lừa đảo (%)','prediction':'Kết quả phân loại'})
+                fig.update_traces(textposition='auto',hovertemplate='%{x}: %{y:.2f}%<extra></extra>')
+                fig.update_yaxes(range=[0,100],ticksuffix='%',dtick=25,fixedrange=True)
+                fig.add_hline(y=50,line_dash='dash',line_color='#f87171',annotation_text='Ngưỡng phân loại 50%',annotation_position='top right')
+                fig.update_layout(template='plotly_dark',paper_bgcolor='#091422',plot_bgcolor='#101e30',font_color='#e5edf8',legend_title_text='',height=390)
+                st.plotly_chart(fig,use_container_width=True)
+                st.dataframe(display_results(r),hide_index=True,use_container_width=True)
     st.caption('Điểm đầu ra chưa hiệu chỉnh xác suất; không phải xác nhận website an toàn. Hệ thống không mở URL.')
 with b:
     st.subheader('Phân tích danh sách URL')
@@ -71,10 +88,14 @@ with b:
         try:
             d=pd.read_csv(f); urls=d['URL'].dropna().astype(str).str.strip(); urls=urls[urls!=''].tolist()[:1000]
             if urls and selected:
-                r=analyze(urls); st.dataframe(r,hide_index=True); st.download_button('Tải kết quả CSV',r.to_csv(index=False).encode('utf-8-sig'),'predictions.csv')
+                r=analyze(urls)
+                if not r.empty:
+                    table=display_results(r)
+                    st.dataframe(table,hide_index=True,use_container_width=True)
+                    st.download_button('Tải kết quả CSV',table.to_csv(index=False).encode('utf-8-sig'),'predictions.csv',mime='text/csv')
             else: st.warning('Không có URL hoặc mô hình.')
         except Exception as e: st.error(str(e))
-    st.caption('Tối đa 1.000 URL mỗi lần.')
+    st.caption('Tối đa 1.000 URL mỗi lần. Nhãn phân loại là dự đoán của AI, không đảm bảo website an toàn.')
 # Dashboard: independent filters, grouped bars, actual experimental results.
 def dashboard():
     st.subheader('Kết quả thực nghiệm V2')
