@@ -32,9 +32,15 @@ def predict(urls,kind,norm,seed):
         with torch.inference_mode(): scores=model(torch.from_numpy(encode(u))).sigmoid().numpy()
     return np.asarray(scores).reshape(-1),(time.perf_counter()-t)*1000
 
+def has_weights(kind,norm,seed):
+    p=ROOT/'models'/f'{seed}_domain_{norm}'/kind
+    return (p/'model.joblib').exists() if kind in ['RF','XGB'] else (p/'best.pt').exists()
+
 st.sidebar.title('Cấu hình phân tích')
-seed=st.sidebar.selectbox('Seed',[42,123,2026]); norm=st.sidebar.radio('Biểu diễn URL',['Raw','Normalized'])=='Normalized'
-selected=st.sidebar.multiselect('Mô hình',MODELS,default=['BiLSTM','Attention'])
+AVAILABLE_SEEDS=[s for s in [42,123,2026] if any(has_weights(m,n,s) for m in MODELS for n in [False,True])] or [42]
+seed=st.sidebar.selectbox('Seed',AVAILABLE_SEEDS); norm=st.sidebar.radio('Biểu diễn URL',['Raw','Normalized'])=='Normalized'
+AVAILABLE_MODELS=[m for m in MODELS if has_weights(m,norm,seed)]
+selected=st.sidebar.multiselect('Mô hình',AVAILABLE_MODELS,default=[m for m in ['BiLSTM','Attention'] if m in AVAILABLE_MODELS])
 st.sidebar.caption('Domain-disjoint · CPU inference · Ngưỡng 0,5')
 a,b,c=st.tabs(['Kiểm tra URL','Kiểm tra hàng loạt','Kết quả nghiên cứu'])
 def analyze(urls):
