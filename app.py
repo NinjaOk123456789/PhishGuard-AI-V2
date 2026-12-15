@@ -14,7 +14,8 @@ st.markdown('''<style>.stApp{background:#091422;color:#e5edf8}.hero{padding:28px
 @st.cache_resource
 def load(kind,norm,seed):
     p=ROOT/'models'/f'{seed}_domain_{norm}'/kind
-    if kind in ['RF','XGB']: return joblib.load(p/'model.joblib'),None
+    if kind=='RF': return joblib.load(p/'model_compressed.joblib'),None
+    if kind=='XGB': return joblib.load(p/'model.joblib'),None
     model=Net(kind,len(features('example.org'))); model.load_state_dict(torch.load(p/'best.pt',map_location='cpu',weights_only=True)); model.eval()
     return model,np.load(p/'scaler.npz') if kind=='MLP' else None
 
@@ -34,7 +35,8 @@ def predict(urls,kind,norm,seed):
 
 def has_weights(kind,norm,seed):
     p=ROOT/'models'/f'{seed}_domain_{norm}'/kind
-    return (p/'model.joblib').exists() if kind in ['RF','XGB'] else (p/'best.pt').exists()
+    if kind=='RF': return (p/'model_compressed.joblib').exists()
+    return (p/'model.joblib').exists() if kind=='XGB' else (p/'best.pt').exists()
 
 st.sidebar.title('Cấu hình phân tích')
 AVAILABLE_SEEDS=[s for s in [42,123,2026] if any(has_weights(m,n,s) for m in MODELS for n in [False,True])] or [42]

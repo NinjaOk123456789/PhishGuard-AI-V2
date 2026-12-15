@@ -8,9 +8,5 @@ env/
 .env
 .DS_Store
 
-# Deploy only seed 42 (Raw & Normalized) without Random Forest
-models/123_domain_False/
-models/123_domain_True/
-models/2026_domain_False/
-models/2026_domain_True/
-models/*/RF/
+# Ignore original large RF models (>100 MB); deploy model_compressed.joblib instead
+models/**/RF/model.joblib
