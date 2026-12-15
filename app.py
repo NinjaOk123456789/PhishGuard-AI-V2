@@ -15,7 +15,12 @@ st.markdown('''<style>.stApp{background:#091422;color:#e5edf8}.hero{padding:28px
 def load(kind,norm,seed):
     p=ROOT/'models'/f'{seed}_domain_{norm}'/kind
     if kind=='RF': return joblib.load(p/'model_compressed.joblib'),None
-    if kind=='XGB': return joblib.load(p/'model.joblib'),None
+    if kind == 'XGB':
+        from xgboost import XGBClassifier
+        model = XGBClassifier()
+        model.load_model(p / 'model.ubj')
+        model.set_params(n_jobs=1)
+        return model, None
     model=Net(kind,len(features('example.org'))); model.load_state_dict(torch.load(p/'best.pt',map_location='cpu',weights_only=True)); model.eval()
     return model,np.load(p/'scaler.npz') if kind=='MLP' else None
 
@@ -36,7 +41,7 @@ def predict(urls,kind,norm,seed):
 def has_weights(kind,norm,seed):
     p=ROOT/'models'/f'{seed}_domain_{norm}'/kind
     if kind=='RF': return (p/'model_compressed.joblib').exists()
-    return (p/'model.joblib').exists() if kind=='XGB' else (p/'best.pt').exists()
+    return (p/'model.ubj').exists() if kind=='XGB' else (p/'best.pt').exists()
 
 st.sidebar.title('Cấu hình phân tích')
 AVAILABLE_SEEDS=[s for s in [42,123,2026] if any(has_weights(m,n,s) for m in MODELS for n in [False,True])] or [42]
@@ -86,15 +91,36 @@ with b:
     f=st.file_uploader('CSV có cột URL',type='csv')
     if f and st.button('Chạy phân tích CSV'):
         try:
-            d=pd.read_csv(f); urls=d['URL'].dropna().astype(str).str.strip(); urls=urls[urls!=''].tolist()[:1000]
-            if urls and selected:
-                r=analyze(urls)
-                if not r.empty:
-                    table=display_results(r)
-                    st.dataframe(table,hide_index=True,use_container_width=True)
-                    st.download_button('Tải kết quả CSV',table.to_csv(index=False).encode('utf-8-sig'),'predictions.csv',mime='text/csv')
-            else: st.warning('Không có URL hoặc mô hình.')
-        except Exception as e: st.error(str(e))
+            d=pd.read_csv(f)
+            d.columns = d.columns.str.strip().str.upper()
+
+            if 'URL' not in d.columns:
+                st.error('File CSV phải có cột URL.')
+            else:
+                urls = d['URL'].dropna().astype(str).str.strip()
+                urls = urls[urls != ''].tolist()[:1000]
+
+                if urls and selected:
+                    r = analyze(urls)
+                    if not r.empty:
+                        table = display_results(r)
+                        st.dataframe(
+                            table,
+                            hide_index=True,
+                            use_container_width=True
+                        )
+                        st.download_button(
+                            'Tải kết quả CSV',
+                            table.to_csv(index=False).encode('utf-8-sig'),
+                            'predictions.csv',
+                            mime='text/csv'
+                        )
+                else:
+                    st.warning('Không có URL hoặc mô hình.')
+
+        except Exception as e:
+            st.error(str(e))
+
     st.caption('Tối đa 1.000 URL mỗi lần. Nhãn phân loại là dự đoán của AI, không đảm bảo website an toàn.')
 # Dashboard: independent filters, grouped bars, actual experimental results.
 def dashboard():
