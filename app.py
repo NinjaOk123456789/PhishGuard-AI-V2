@@ -49,7 +49,7 @@ seed=st.sidebar.selectbox('Seed',AVAILABLE_SEEDS); norm=st.sidebar.radio('Biểu
 AVAILABLE_MODELS=[m for m in MODELS if has_weights(m,norm,seed)]
 selected=st.sidebar.multiselect('Mô hình',AVAILABLE_MODELS,default=[m for m in ['BiLSTM','Attention'] if m in AVAILABLE_MODELS])
 st.sidebar.caption('Domain-disjoint · CPU inference · Ngưỡng 0,5')
-a,b,c=st.tabs(['Kiểm tra URL','Kiểm tra hàng loạt','Kết quả nghiên cứu'])
+a,b,c,dtab=st.tabs(['Kiểm tra URL','Kiểm tra hàng loạt','Kết quả nghiên cứu','Tổng quan toàn bộ'])
 def analyze(urls):
     rows=[]
     for kind in selected:
@@ -214,3 +214,122 @@ def dashboard():
 
 with c:
     dashboard()
+
+
+def overview():
+    st.subheader('Tổng quan toàn bộ kết quả thực nghiệm')
+    path=ROOT/'results.csv'
+    if not path.exists():
+        st.warning('Không tìm thấy results.csv.')
+        return
+    data=pd.read_csv(path)
+    data['Biểu diễn']=data.normalized.astype(str).str.lower().map({'true':'Normalized URL','false':'Raw URL','1':'Normalized URL','0':'Raw URL'})
+    x,y,z=st.columns(3)
+    x.metric('Lượt huấn luyện',len(data.drop_duplicates(['seed','split','normalized','model'])))
+    y.metric('Lượt đánh giá',len(data))
+    z.metric('Mô hình',data.model.nunique())
+    t1,t2,t3,t4=st.columns(4)
+    test=t1.selectbox('Tập kiểm thử',['external','internal'],key='all_test')
+    split=t2.selectbox('Phân chia',['domain','random'],key='all_split')
+    q=data[(data.test==test)&(data.split==split)].copy()
+    if q.empty:
+        st.info('Không có dữ liệu.')
+        return
+    sd=t3.selectbox('Seed ma trận',sorted(q.seed.unique()),key='all_seed')
+    rep=t4.selectbox('Biểu diễn ma trận',['Raw URL','Normalized URL','Cả hai'],key='all_rep')
+    colors={'Raw URL':'#22d3ee','Normalized URL':'#818cf8'}
+    order={'model':MODELS,'Biểu diễn':list(colors)}
+    charts=[]
+    def render(fig,key,height=330):
+        fig.update_layout(template='plotly_dark',paper_bgcolor='#091422',plot_bgcolor='#101e30',font_color='#e5edf8',height=height,margin=dict(l=35,r=20,t=65,b=40),legend_title_text='',legend=dict(orientation='h',y=1.12))
+        charts.append(fig)
+        st.plotly_chart(fig,use_container_width=True,key=key)
+    def bars(frame,col,title,key,percent=False,sdcol=None):
+        fig=px.bar(frame,x='model',y=col,color='Biểu diễn',barmode='group',error_y=sdcol,color_discrete_map=colors,category_orders=order,title=title,labels={'model':'Mô hình',col:title},text_auto='.2f' if percent else '.3g')
+        if percent:
+            fig.update_yaxes(range=[0,108],ticksuffix='%')
+        fig.update_traces(textposition='outside',cliponaxis=False)
+        render(fig,key)
+    metrics={'Macro-F1':'macro_f1','Accuracy':'accuracy','Precision – phishing':'precision_1','Recall – phishing':'recall_1','F1 – phishing':'f1_1','Average Precision (AP)':'pr_auc','Precision – hợp lệ':'precision_0','Recall – hợp lệ':'recall_0'}
+    st.markdown('### Tất cả chỉ số đánh giá')
+    for i,(label,col) in enumerate(metrics.items()):
+        if col not in q: continue
+        if i%2==0: cols=st.columns(2)
+        with cols[i%2]:
+            g=q.groupby(['model','Biểu diễn'])[col].agg(mean='mean',std='std').reset_index()
+            g['mean']*=100
+            g['std']=g['std'].fillna(0)*100
+            bars(g,'mean',label,'all_metric_'+col,True,'std')
+    st.caption('Trung bình ± độ lệch chuẩn theo seed. AP là Average Precision.')
+    st.markdown('### Bảng tổng hợp và xếp hạng Macro-F1')
+    available=[v for v in metrics.values() if v in q]
+    summary=q.groupby(['model','Biểu diễn'])[available].mean().mul(100).reset_index()
+    st.dataframe(summary.rename(columns={'model':'Mô hình',**{v:k+' (%)' for k,v in metrics.items()}}).round(3),hide_index=True,use_container_width=True)
+    if 'macro_f1' in q:
+        for representation,colbox in zip(colors,st.columns(2)):
+            with colbox:
+                st.markdown('**'+representation+'**')
+                rank=q[q['Biểu diễn']==representation].groupby('model').macro_f1.agg(['mean','std','count']).sort_values('mean',ascending=False)
+                rank[['mean','std']]*=100
+                st.dataframe(rank.rename(columns={'mean':'Macro-F1 (%)','std':'SD (điểm %)','count':'Số lượt'}).round(3),use_container_width=True)
+    st.markdown('### Ma trận nhầm lẫn')
+    if 'confusion' in q:
+        def parse(v):
+            try:
+                a=np.asarray(ast.literal_eval(str(v)),dtype=int)
+                return a if a.shape==(2,2) and (a>=0).all() else None
+            except (ValueError,SyntaxError,TypeError):
+                return None
+        q['cm']=q.confusion.map(parse)
+        valid=q[q.cm.map(lambda a:a is not None)].copy()
+        for representation in (list(colors) if rep=='Cả hai' else [rep]):
+            st.markdown('**'+representation+' · Seed '+str(sd)+'**')
+            subset=valid[(valid.seed==sd)&(valid['Biểu diễn']==representation)]
+            vmax=max((a.max() for a in subset.cm),default=1)
+            for i,m in enumerate(MODELS):
+                if i%3==0: cols=st.columns(3)
+                with cols[i%3]:
+                    r=subset[subset.model==m]
+                    if r.empty:
+                        st.info(m+': không có dữ liệu')
+                        continue
+                    cm=r.iloc[0].cm
+                    fig=go.Figure(go.Heatmap(z=cm,x=['Hợp lệ','Lừa đảo'],y=['Hợp lệ','Lừa đảo'],colorscale='Teal',zmin=0,zmax=vmax,showscale=False,text=cm,texttemplate='%{text:,}'))
+                    fig.update_layout(title=m)
+                    fig.update_xaxes(title='Dự đoán')
+                    fig.update_yaxes(title='Thực tế',autorange='reversed')
+                    render(fig,'all_cm_'+representation+m,280)
+        st.markdown('### Tỷ lệ lỗi trung bình')
+        if not valid.empty:
+            valid['FPR']=valid.cm.map(lambda a:100*a[0,1]/a[0].sum() if a[0].sum() else np.nan)
+            valid['FNR']=valid.cm.map(lambda a:100*a[1,0]/a[1].sum() if a[1].sum() else np.nan)
+            e=valid.groupby(['model','Biểu diễn'])[['FPR','FNR']].mean().reset_index()
+            for col,label,box in zip(['FPR','FNR'],['FPR – Báo động nhầm (%)','FNR – Bỏ sót (%)'],st.columns(2)):
+                with box: bars(e,col,label,'all_'+col)
+        st.caption('Tỷ lệ lỗi trung bình theo seed, không cộng các tập kiểm thử lặp.')
+    st.markdown('### Chi phí tính toán')
+    for col,label,device_col in [('fit_minutes','Thời gian huấn luyện (phút)','training_device'),('ms_per_url','Thời gian suy luận (ms/URL)','device'),('model_mb','Kích thước mô hình gốc (MiB)',None)]:
+        if col not in q: continue
+        groups=list(q.groupby(device_col)) if device_col and device_col in q else [('Không phân nhóm thiết bị',q)]
+        for j in range(0,len(groups),2):
+            cols=st.columns(2)
+            for k,(device,frame) in enumerate(groups[j:j+2]):
+                with cols[k]:
+                    g=frame.groupby(['model','Biểu diễn'])[col].mean().reset_index()
+                    bars(g,col,label+(' · '+str(device) if device_col else ''),'all_cost_'+col+str(j+k))
+    st.caption('Chi phí lấy từ thực nghiệm gốc; không so sánh trực tiếp tốc độ CPU/GPU. Dung lượng chưa phản ánh nén khi triển khai.')
+    st.markdown('### Xuất kết quả')
+    st.dataframe(q.drop(columns=['cm'],errors='ignore'),hide_index=True,use_container_width=True)
+    st.download_button('Tải CSV theo cấu hình',q.drop(columns=['cm'],errors='ignore').to_csv(index=False).encode('utf-8-sig'),'overview_filtered.csv',mime='text/csv',key='all_csv')
+    st.download_button('Tải toàn bộ 144 lượt đánh giá',path.read_bytes(),'results_all.csv',mime='text/csv',key='all_csv_full')
+    if st.button('Tạo báo cáo HTML',key='all_html_create'):
+        from html import escape
+        parts=['<!doctype html><html lang="vi"><meta charset="utf-8"><title>PhishGuard AI – Tổng quan</title><body style="font-family:Arial;background:#091422;color:#e5edf8"><h1>PhishGuard AI – Tổng quan thực nghiệm</h1>',f'<p>{escape(test)} · {escape(split)} · Seed ma trận {escape(str(sd))} · {escape(rep)}</p><p>Chỉ số trung bình theo seed. Chi phí theo thiết bị, kích thước mô hình gốc.</p>']
+        for i,fig in enumerate(charts):
+            parts.append(fig.to_html(full_html=False,include_plotlyjs=True if i==0 else False))
+        parts.append(summary.to_html(index=False))
+        parts.append('</body></html>')
+        st.download_button('Tải báo cáo HTML (xem ngoại tuyến)',''.join(parts).encode('utf-8'),'phishguard_overview.html',mime='text/html',key='all_html_download')
+
+with dtab:
+    overview()
